@@ -1,0 +1,36 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "tps-meter",
+  "name": "Session Usage",
+  "version": "0.2.0",
+  "description": "Shows Orca agent status, plugin-observed working time, and recent session usage available through Orca's public API.",
+  "author": {
+    "name": "BlinkSpark",
+    "url": "https://github.com/blinkspark"
+  },
+  "repository": "https://github.com/blinkspark/orca-tps-plugin",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "main": "src/worker.ts",
+  "pluginApi": 1,
+  "capabilities": [
+    { "kind": "agent:read" },
+    { "kind": "history:read" },
+    { "kind": "storage:own" }
+  ],
+  "contributes": {
+    "events": [{ "on": "agent.status.changed" }],
+    "panels": [
+      {
+        "id": "tps-meter",
+        "title": "Session Usage",
+        "icon": "activity",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  }
+}
