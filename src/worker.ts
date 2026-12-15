@@ -1,6 +1,6 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { AgentUsage, HistorySession, UsageSnapshot } from './protocol'
-import { pruneAgents, updateInterval } from './usage'
+import { dedupeSessions, pruneAgents, updateInterval } from './usage'
 
 const STORAGE_KEY = 'observed-agent-usage-v1'
 const MAX_HISTORY = 200
@@ -152,7 +152,7 @@ export default async function activate(orca: OrcaWorkerApi) {
       if (index >= 0) state.agents[index] = next
       else state.agents.unshift(next)
     }
-    const focusedKeys = agents.agents.map((agent) => agent.terminalId ?? agent.sessionId ?? `focused-${agent.title ?? 'agent'}`)
+    const focusedKeys = [...new Set(agents.agents.map((agent) => agent.terminalId ?? agent.sessionId ?? `focused-${agent.title ?? 'agent'}`))]
     const activeKeys = new Set(focusedKeys)
     for (const prior of state.agents) {
       if (!activeKeys.has(prior.key) && prior.activeSince !== null) {
@@ -168,8 +168,8 @@ export default async function activate(orca: OrcaWorkerApi) {
     let historyError: string | null = null
     try {
       const history = await orca.host.call('agent.listSessions', { limit: MAX_HISTORY }, { signal: context.signal })
-      sessions = history.sessions.map(({ sessionId, agent, title, branch, createdAt, updatedAt, messageCount, totalTokens, running }) =>
-        ({ sessionId, agent, title, branch, createdAt, updatedAt, messageCount, totalTokens, running }))
+      sessions = dedupeSessions(history.sessions.map(({ sessionId, agent, title, branch, createdAt, updatedAt, messageCount, totalTokens, running }) =>
+        ({ sessionId, agent, title, branch, createdAt, updatedAt, messageCount, totalTokens, running })))
       truncated = history.truncated
     } catch (error) {
       historyError = publicError(error)

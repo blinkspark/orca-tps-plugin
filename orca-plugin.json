@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "tps-meter",
   "name": "Session Usage",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Shows Orca agent status, plugin-observed working time, and recent session usage available through Orca's public API.",
   "author": {
     "name": "BlinkSpark",

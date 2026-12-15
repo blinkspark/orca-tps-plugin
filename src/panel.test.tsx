@@ -1,7 +1,7 @@
 import { assert, hostError, mockHost, mount, mountWorker, test } from 'orca/testing'
 import * as panel from './panel'
 import * as worker from './worker'
-import { formatDuration, sessionDuration, updateInterval } from './usage'
+import { dedupeSessions, formatDuration, sessionDuration, uniqueRenderKeys, updateInterval } from './usage'
 
 test('shows available data and refreshes recent history', async () => {
   const host = mockHost({
@@ -48,6 +48,96 @@ test('accounts observed working intervals and formats history duration', () => {
   assert.equal(blocked.activeSince, null)
   assert.equal(formatDuration(3_661_000), '1h 1m')
   assert.equal(sessionDuration({ sessionId: 's', agent: 'codex', title: '', branch: null, createdAt: 1000, updatedAt: 5000, messageCount: 1, totalTokens: 3, running: false }, 6000), 4000)
+})
+
+test('renders duplicate sessionIds and agent keys without duplicate-key errors', async () => {
+  const host = mockHost({
+    requests: {
+      'usage.snapshot': {
+        agents: [
+          { key: 'term-1', title: 'Codex', agent: 'codex', state: 'working', sessionId: 's1', observedMs: 0, activeSince: Date.now() },
+          { key: 'term-1', title: 'Codex again', agent: 'codex', state: 'done', sessionId: 's1', observedMs: 1000, activeSince: null }
+        ],
+        sessions: [
+          { sessionId: 's1', agent: 'codex', title: 'Older duplicate', branch: 'main', createdAt: 1000, updatedAt: 2000, messageCount: 1, totalTokens: 10, running: false },
+          { sessionId: 's1', agent: 'codex', title: 'Newest duplicate', branch: 'main', createdAt: 1000, updatedAt: 5000, messageCount: 4, totalTokens: 1200, running: true }
+        ],
+        truncated: false,
+        historyError: null,
+        sampledAt: Date.now()
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.ok(view.find({ text: /1,200 tokens/ }))
+  assert.equal(view.findAll({ text: /Observed working time/ }).length, 2)
+  assert.deepEqual(view.errors, [])
+  assert.ok(!view.warnings.some((warning) => /duplicate key/i.test(warning)))
+  await view.unmount()
+})
+
+test('deduplicates sessions by sessionId and disambiguates render keys', () => {
+  const base = { agent: 'codex', branch: 'main', createdAt: 1000, messageCount: 1, totalTokens: 10, running: false }
+  const older = { ...base, sessionId: 's1', title: 'Older', updatedAt: 2000 }
+  const newer = { ...base, sessionId: 's1', title: 'Newer', updatedAt: 5000 }
+  const tiedMoreMessages = { ...base, sessionId: 's1', title: 'Tied winner', updatedAt: 5000, messageCount: 3 }
+  const other = { ...base, sessionId: 's2', title: 'Other', updatedAt: 3000 }
+  const deduped = dedupeSessions([older, other, newer, tiedMoreMessages])
+  assert.deepEqual(deduped.map((session) => session.sessionId), ['s1', 's2'])
+  assert.equal(deduped[0].title, 'Tied winner')
+  assert.deepEqual(dedupeSessions([other, tiedMoreMessages, newer, older]).map((session) => session.sessionId), ['s2', 's1'])
+  assert.equal(dedupeSessions([other, tiedMoreMessages, newer, older]).find((session) => session.sessionId === 's1')?.title, 'Tied winner')
+  assert.deepEqual(dedupeSessions([]), [])
+  assert.deepEqual(uniqueRenderKeys(['a', 'b', 'a', 'a#2', 'a']), ['a', 'b', 'a#2', 'a#2#2', 'a#3'])
+})
+
+test('worker deduplicates history sessions and focused agent keys in its snapshot', async () => {
+  const host = mockHost({
+    results: {
+      'agents.list': {
+        agents: [
+          { terminalId: 'term-1', title: 'Codex', agent: 'codex', state: 'working', stateStartedAt: 100, sessionId: 's1' },
+          { terminalId: 'term-1', title: 'Codex duplicate', agent: 'codex', state: 'working', stateStartedAt: 100, sessionId: 's1' }
+        ]
+      },
+      'agent.listSessions': {
+        sessions: [
+          { sessionId: 's1', agent: 'codex', title: 'Older', workspaceId: null, hostId: 'local', branch: 'main', createdAt: 1000, updatedAt: 2000, messageCount: 1, totalTokens: 10, running: false },
+          { sessionId: 's2', agent: 'claude', title: 'Other', workspaceId: null, hostId: 'local', branch: null, createdAt: 1000, updatedAt: 3000, messageCount: 2, totalTokens: 20, running: false },
+          { sessionId: 's1', agent: 'codex', title: 'Newer', workspaceId: null, hostId: 'local', branch: 'main', createdAt: 1000, updatedAt: 5000, messageCount: 4, totalTokens: 1200, running: true }
+        ],
+        truncated: true
+      }
+    }
+  })
+  const instance = await mountWorker(worker, { host })
+  const result = await instance.request('usage.snapshot')
+  assert.equal(result.agents.length, 1)
+  assert.equal(result.agents[0].key, 'term-1')
+  assert.deepEqual(result.sessions.map((session) => session.sessionId), ['s1', 's2'])
+  assert.equal(result.sessions[0].title, 'Newer')
+  assert.equal(result.sessions[0].totalTokens, 1200)
+  assert.equal(result.truncated, true)
+  assert.equal(result.historyError, null)
+  assert.equal(instance.refusals.length, 0)
+  await instance.deactivate()
+})
+
+test('worker preserves history error behavior when listing sessions fails', async () => {
+  const host = mockHost({
+    results: {
+      'agents.list': { agents: [] },
+      'agent.listSessions': () => { throw hostError('not_permitted') }
+    }
+  })
+  const instance = await mountWorker(worker, { host })
+  const result = await instance.request('usage.snapshot')
+  assert.deepEqual(result.sessions, [])
+  assert.equal(result.truncated, false)
+  assert.match(result.historyError ?? '', /unavailable/)
+  assert.equal(instance.refusals.length, 0)
+  await instance.deactivate()
 })
 
 test('worker persists status transitions and serves a snapshot', async () => {

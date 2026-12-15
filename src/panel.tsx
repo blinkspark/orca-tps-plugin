@@ -1,7 +1,7 @@
 import { Badge, Button, Heading, Row, Separator, Spinner, Stack, Text, atom, plugin, read, set } from 'orca'
 import type { PanelContext } from 'orca'
 import type { UsageSnapshot } from './protocol'
-import { formatDuration, formatObservedTime, sessionDuration } from './usage'
+import { formatDuration, formatObservedTime, sessionDuration, uniqueRenderKeys } from './usage'
 
 const snapshot = atom<UsageSnapshot | null>(null)
 const loading = atom(true)
@@ -46,6 +46,8 @@ export default function Panel() {
   const isLoading = read(loading)
   const errorMessage = read(error)
   const displayNow = current ? current.sampledAt + (tick > 0 ? Math.max(0, now - current.sampledAt) : 0) : now
+  const agentRenderKeys = current ? uniqueRenderKeys(current.agents.map((agent) => agent.key)) : []
+  const sessionRenderKeys = current ? uniqueRenderKeys(current.sessions.map((session) => session.sessionId)) : []
   return (
     <Stack gap="md">
       <Row justify="between" align="center">
@@ -57,10 +59,10 @@ export default function Panel() {
       <Heading level={3}>Focused workspace agents</Heading>
       {isLoading && !current ? <Spinner label="Loading agent data" /> : null}
       {errorMessage ? <Text tone="danger">{errorMessage}</Text> : null}
-      {current?.agents.length ? current.agents.map((agent) => {
+      {current?.agents.length ? current.agents.map((agent, index) => {
         const elapsed = agent.observedMs + (agent.state === 'working' && agent.activeSince !== null ? Math.max(0, displayNow - agent.activeSince) : 0)
         return (
-          <Stack key={agent.key} gap="xs">
+          <Stack key={agentRenderKeys[index]} gap="xs">
             <Row justify="between" align="center">
               <Text weight="medium">{agent.title ?? agent.agent ?? 'Agent'}</Text>
               <Badge tone={stateTone(agent.state)}>{agent.state}</Badge>
@@ -74,8 +76,8 @@ export default function Panel() {
       <Heading level={3}>Recent agent sessions</Heading>
       {current?.historyError ? <Text tone="warning">{current.historyError}</Text> : null}
       {current?.truncated ? <Text tone="warning" size="xs">Showing the most recent 200 sessions. More history is available.</Text> : null}
-      {current?.sessions.length ? current.sessions.map((session) => (
-        <Stack key={session.sessionId} gap="xs">
+      {current?.sessions.length ? current.sessions.map((session, index) => (
+        <Stack key={sessionRenderKeys[index]} gap="xs">
           <Row justify="between" align="center">
             <Text weight="medium" truncate>{session.title || 'Untitled session'}</Text>
             {session.running ? <Badge tone="success">Running</Badge> : null}

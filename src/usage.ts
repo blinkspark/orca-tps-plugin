@@ -38,6 +38,51 @@ export function pruneAgents(agents: AgentUsage[], keep = MAX_TRACKED_AGENTS): Ag
     .slice(0, keep)
 }
 
+function sessionFreshness(session: HistorySession): number {
+  return Number.isFinite(session.updatedAt) ? session.updatedAt : Number.NEGATIVE_INFINITY
+}
+
+function sessionTieBreak(session: HistorySession): string {
+  return `${session.title}\u0000${session.branch ?? ''}\u0000${session.agent}`
+}
+
+function preferSession(candidate: HistorySession, current: HistorySession): boolean {
+  const candidateFreshness = sessionFreshness(candidate)
+  const currentFreshness = sessionFreshness(current)
+  if (candidateFreshness !== currentFreshness) return candidateFreshness > currentFreshness
+  if (candidate.messageCount !== current.messageCount) return candidate.messageCount > current.messageCount
+  if (candidate.totalTokens !== current.totalTokens) return candidate.totalTokens > current.totalTokens
+  if (candidate.running !== current.running) return candidate.running
+  return sessionTieBreak(candidate) > sessionTieBreak(current)
+}
+
+export function dedupeSessions(sessions: HistorySession[]): HistorySession[] {
+  const byId = new Map<string, HistorySession>()
+  for (const session of sessions) {
+    const existing = byId.get(session.sessionId)
+    if (!existing || preferSession(session, existing)) byId.set(session.sessionId, session)
+  }
+  return [...byId.values()]
+}
+
+export function uniqueRenderKeys(keys: string[]): string[] {
+  const used = new Set<string>()
+  const nextSuffix = new Map<string, number>()
+  return keys.map((key) => {
+    let candidate = key
+    if (used.has(candidate)) {
+      let suffix = nextSuffix.get(key) ?? 2
+      while (used.has(`${key}#${suffix}`)) suffix += 1
+      candidate = `${key}#${suffix}`
+      nextSuffix.set(key, suffix + 1)
+    } else {
+      nextSuffix.set(key, 2)
+    }
+    used.add(candidate)
+    return candidate
+  })
+}
+
 export function sessionDuration(session: HistorySession, now: number): number | null {
   if (session.createdAt === null || !Number.isFinite(session.createdAt)) return null
   const end = session.running ? now : session.updatedAt
