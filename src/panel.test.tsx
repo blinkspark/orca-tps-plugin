@@ -1,6 +1,7 @@
 import { assert, hostError, mockHost, mount, mountWorker, test } from 'orca/testing'
 import * as panel from './panel'
 import * as worker from './worker'
+import type { UsageSnapshot } from './protocol'
 import { dedupeSessions, formatDuration, sessionDuration, uniqueRenderKeys, updateInterval } from './usage'
 
 test('shows available data and refreshes recent history', async () => {
@@ -41,6 +42,76 @@ test('shows graceful panel request and history errors', async () => {
   await view.unmount()
 })
 
+test('shows generic request failures visibly and keeps Refresh retry', async () => {
+  const host = mockHost({
+    requests: { 'usage.snapshot': () => { throw new Error('worker crashed') } }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.ok(view.find({ text: /Agent data could not be loaded\. Use Refresh to try again\./ }))
+  assert.ok(view.find({ text: 'Refresh' }))
+  assert.equal(view.find({ text: /Loading agent data/ }), null)
+  await view.press({ text: 'Refresh' })
+  assert.equal(host.callsOf('plugin.request').length, 2)
+  assert.ok(view.find({ text: /Agent data could not be loaded/ }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('shows snapshot historyError visibly', async () => {
+  const host = mockHost({
+    requests: {
+      'usage.snapshot': {
+        agents: [],
+        sessions: [],
+        truncated: false,
+        historyError: 'Session history is unavailable on this Orca version or surface.',
+        sampledAt: Date.now()
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.ok(view.find({ text: /Session history is unavailable on this Orca version or surface\./ }))
+  assert.ok(view.find({ text: 'Refresh' }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('shows a visible error for an invalid snapshot response', async () => {
+  const host = mockHost({
+    requests: {
+      'usage.snapshot': { agents: 'invalid' } as unknown as UsageSnapshot
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.ok(view.find({ text: /response was invalid\. Use Refresh to try again\./ }))
+  assert.equal(view.find({ text: /Loading agent data/ }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('shows visible fallback errors for malformed agents and sessions', async () => {
+  const host = mockHost({
+    requests: {
+      'usage.snapshot': {
+        agents: [{ key: 'bad-agent', title: 'Broken', agent: 'codex', state: 'unknown', sessionId: null, observedMs: 0, activeSince: null }],
+        sessions: [{ sessionId: 'bad-session', agent: 'codex', title: 'Broken', branch: null, createdAt: 1000, updatedAt: 2000, messageCount: 1, totalTokens: 'bad', running: false }],
+        truncated: false,
+        historyError: null,
+        sampledAt: Date.now()
+      } as unknown as UsageSnapshot
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  assert.ok(view.find({ text: /An agent entry could not be displayed because its data was invalid\./ }))
+  assert.ok(view.find({ text: /A session entry could not be displayed because its data was invalid\./ }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('accounts observed working intervals and formats history duration', () => {
   const initial = updateInterval(undefined, { key: 't', title: 'Agent', agent: 'codex', state: 'working', sessionId: 's' }, 1000, 0)
   const blocked = updateInterval(initial, { key: 't', title: 'Agent', agent: 'codex', state: 'blocked', sessionId: 's' }, 4000, 1000)
@@ -71,6 +142,8 @@ test('renders duplicate sessionIds and agent keys without duplicate-key errors',
   const view = await mount(panel, { host })
   await view.settled()
   assert.ok(view.find({ text: /1,200 tokens/ }))
+  assert.ok(view.find({ text: /Older duplicate/ }))
+  assert.ok(view.find({ text: /Newest duplicate/ }))
   assert.equal(view.findAll({ text: /Observed working time/ }).length, 2)
   assert.deepEqual(view.errors, [])
   assert.ok(!view.warnings.some((warning) => /duplicate key/i.test(warning)))

@@ -21,6 +21,16 @@ Orca's public API does not expose live generation throughput, model request/firs
 
 The plugin makes no network calls and does not access Orca internal databases, terminals, or transcripts. Session history freshness is updated when the panel opens, when Refresh is pressed, and when a status event arrives; the running clock refreshes while the panel is visible.
 
+## Errors and fallback
+
+The panel shows errors inline instead of staying on the loading state:
+
+- A failed panel request or worker error is shown in the panel with a clear message and the Refresh button to retry; permission errors keep their specific message.
+- An invalid snapshot response is shown as a visible error with Refresh available.
+- A snapshot `historyError` from Orca is shown in the Recent agent sessions section, while any sessions already returned remain visible.
+- If an individual agent or session entry has malformed data, that entry is replaced by a visible error row instead of breaking the whole panel.
+- Duplicate agent keys or duplicate session IDs are deduplicated by the worker and disambiguated by the panel so rendering cannot fail on duplicate keys.
+
 ## Offline validation and tests
 
 From this directory:
